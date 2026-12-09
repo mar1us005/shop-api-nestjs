@@ -1,0 +1,66 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  api:
+    name: API (lint, unit, e2e pe PostgreSQL)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: shop_test
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/shop_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - run: npm test
+
+  web:
+    name: interfața React
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  docker:
+    name: Docker Compose (API + PostgreSQL)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up -d --build
+      - name: sănătate, catalog și o comandă reală
+        run: |
+          for i in $(seq 1 60); do curl -fsS localhost:3000/api/health && break; sleep 2; done
+          docker compose exec -T api node dist/seed.js
+          curl -fsS "localhost:3000/api/products?search=ryzen" | tee products.json
+          id=$(python3 -c "import json; print(json.load(open('products.json'))['items'][0]['id'])")
+          curl -fsS -X POST localhost:3000/api/orders -H 'content-type: application/json' -H 'Idempotency-Key: ci-1' \
+            -d "{\"customerName\":\"CI\",\"phone\":\"069123456\",\"delivery\":\"Chisinau\",\"items\":[{\"productId\":$id,\"quantity\":1}]}"
+          curl -fsS localhost:3000/ | grep -q '<div id="root">'
+      - if: failure()
+        run: docker compose logs
