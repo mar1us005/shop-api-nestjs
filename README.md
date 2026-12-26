@@ -1,94 +1,90 @@
-# Shop API: magazin online în NestJS și TypeScript, cu PostgreSQL și interfață React
+# Shop API: an online shop in NestJS and TypeScript, with PostgreSQL and a React interface
 
-API pentru un magazin online (catalog, coș, comenzi) și o interfață React care îl folosește. Accentul e pe ce contează
-în producție: comenzi în tranzacții, stoc care nu poate ajunge negativ nici la comenzi simultane, comenzi fără dubluri
-la reîncercări, migrări, indexuri și teste pe o bază PostgreSQL reală.
+**English** · [Română](README.ro.md)
+
+An API for an online shop (catalog, cart, orders) and a React interface that uses it. The focus is on what matters in
+production: orders in transactions, stock that can't go negative even with simultaneous orders, no duplicate orders on
+retries, migrations, indexes and tests on a real PostgreSQL database.
 
 **Stack:** NestJS 11 · TypeScript · TypeORM · PostgreSQL 16 · React 19 + Vite · Jest + Supertest · Vitest · Swagger · Docker Compose · GitHub Actions
 
-## Ce face
+## What it does
 
-| metodă | cale | ce face |
+| method | path | what it does |
 |---|---|---|
-| `GET` | `/api/products` | catalog: căutare în denumire, categorie, interval de preț, doar în stoc, sortare, paginare |
-| `GET` | `/api/products/:id` | un produs |
-| `POST` / `PATCH` | `/api/products` | adaugă sau modifică produse (cheie API de administrator) |
-| `POST` | `/api/cart/quote` | verifică coșul: prețul văzut de client, stocul, totalul |
-| `POST` | `/api/orders` | plasează comanda; antetul `Idempotency-Key` previne comenzile duble |
-| `GET` | `/api/orders` | comenzile, cu filtru pe status (administrator) |
-| `PATCH` | `/api/orders/:id/status` | schimbă statusul după reguli; anularea readuce stocul (administrator) |
-| `GET` | `/api/health` | starea serviciului și a bazei de date |
-| `GET` | `/docs` | documentația Swagger |
+| `GET` | `/api/products` | catalog: name search, category, price range, in stock only, sorting, pagination |
+| `GET` | `/api/products/:id` | one product |
+| `POST` / `PATCH` | `/api/products` | adds or changes products (administrator API key) |
+| `POST` | `/api/cart/quote` | checks the cart: the price the customer saw, stock, total |
+| `POST` | `/api/orders` | places the order; the `Idempotency-Key` header prevents duplicates |
+| `GET` | `/api/orders` | orders, filtered by status (administrator) |
+| `PATCH` | `/api/orders/:id/status` | changes the status by the rules; cancelling returns the stock (administrator) |
+| `GET` | `/api/health` | the state of the service and the database |
+| `GET` | `/docs` | Swagger documentation |
 
-## Cum e construit
+## How it is built
 
-- **Comandă într-o singură tranzacție:** rândurile produselor se blochează (`SELECT ... FOR UPDATE`, mereu în ordinea
-  id-urilor, ca două comenzi să nu se blocheze reciproc), se verifică prețul și stocul, se scade stocul și se salvează
-  comanda. Dacă un singur produs nu e în stoc, nu se scrie nimic.
-- **Testat la comenzi simultane:** 6 comenzi trimise în același timp pentru ultimele 3 bucăți: exact 3 reușesc, 3
-  primesc 409, iar stocul ajunge la 0, nu sub.
-- **Fără comenzi duble:** aceeași `Idempotency-Key` întoarce aceeași comandă (dublu clic, rețea instabilă), inclusiv
-  când două cereri identice sosesc în același moment.
-- **Prețul văzut de client** se trimite odată cu comanda; dacă între timp s-a schimbat, API-ul răspunde 409 cu cod
-  `price_changed`, iar interfața îi cere clientului să actualizeze coșul.
-- **Statusuri cu reguli:** nouă → confirmată → expediată → livrată; anularea e permisă doar înainte de expediere.
-- **Baza de date se apără singură:** constrângeri `CHECK` (stoc ≥ 0, preț > 0), chei străine, SKU unic.
-- **Indexuri pentru interogările reale:** `(active, category, price_bani)` pentru catalog și index trigram
-  (`pg_trgm`) pentru căutarea după o parte din denumire.
-- **Validare strictă:** câmpurile necunoscute sunt refuzate, tipurile sunt verificate (`class-validator`), iar
-  căutarea tratează `%` și `_` ca text, nu ca tipare SQL.
-- **Prețuri în bani (întregi)**, ca totalurile să nu aibă erori de rotunjire; numele și prețul se copiază în comandă,
-  deci o schimbare ulterioară în catalog nu rescrie comenzile vechi.
+- **An order is a single transaction:** the product rows are locked (`SELECT ... FOR UPDATE`, always in id order, so two
+  orders can't deadlock), price and stock are checked, stock is reduced and the order is saved. If one product is out of
+  stock, nothing is written.
+- **Tested with simultaneous orders:** 6 orders sent at the same time for the last 3 items: exactly 3 succeed, 3 get a
+  409, and stock ends at 0, not below.
+- **No duplicate orders:** the same `Idempotency-Key` returns the same order (double click, unstable network), even when
+  two identical requests arrive at the same moment.
+- **The price the customer saw** is sent with the order; if it changed in the meantime, the API answers 409 with the code
+  `price_changed` and the interface asks the customer to refresh the cart.
+- **Statuses with rules:** new → confirmed → shipped → delivered; cancelling is allowed only before shipping.
+- **The database defends itself:** `CHECK` constraints (stock ≥ 0, price > 0), foreign keys, unique SKU.
+- **Indexes for the real queries:** `(active, category, price_bani)` for the catalog and a trigram index (`pg_trgm`) for
+  searching by part of a name.
+- **Strict validation:** unknown fields are rejected, types are checked (`class-validator`), and search treats `%` and
+  `_` as text, not as SQL patterns.
+- **Prices in bani (integer cents),** so totals have no rounding errors; name and price are copied into the order, so a
+  later catalog change doesn't rewrite old orders.
 
-## Interfața React (`web/`)
+## The React interface (`web/`)
 
-Catalog cu căutare, filtre și paginare, coș (cantitatea nu depășește stocul) și formular de comandă. Clientul API e
-tipizat, iar erorile serverului (preț schimbat, stoc epuizat) ajung la utilizator ca mesaje clare. Fiecare încercare
-de plasare a comenzii are propria `Idempotency-Key`. În producție interfața e servită de același proces NestJS.
+A catalog with search, filters and pagination, a cart (quantity can't exceed stock) and an order form. The API client is
+typed, and server errors (price changed, out of stock) reach the user as clear messages. Each attempt to place an order
+has its own `Idempotency-Key`. In production the interface is served by the same NestJS process.
 
-## Pornire
-
-```bash
-docker compose up --build                         # API + PostgreSQL pe http://localhost:3000
-docker compose exec api node dist/seed.js         # catalogul demonstrativ
-```
-
-Local, fără Docker: `npm ci && npm run build`, `DATABASE_URL=postgres://... npm start`; interfața: `cd web && npm ci && npm run dev`.
-
-## Teste
+## Running it
 
 ```bash
-TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/shop_test npm test   # API: 23 de teste
-cd web && npm test                                                                  # interfață: 4 teste
+docker compose up --build                         # API + PostgreSQL on http://localhost:3000
+docker compose exec api node dist/seed.js         # the demo catalog
 ```
 
-- **Unitare:** regulile de preț și stoc, tranzițiile de status.
-- **End-to-end pe PostgreSQL real**, cu migrarea reală: catalog și filtre, validare, drepturi de administrator, coș,
-  comandă (stoc, copie de preț, nimic scris la eroare), cheia de idempotență, comenzi simultane, statusuri și anulare.
-- **În CI:** lint (ESLint + `tsc`), testele de mai sus pe un PostgreSQL pornit de GitHub Actions, build-ul interfeței
-  și un test cu Docker Compose care pornește tot, încarcă catalogul și plasează o comandă reală.
+Locally, without Docker: `npm ci && npm run build`, `DATABASE_URL=postgres://... npm start`; the interface: `cd web && npm ci && npm run dev`.
 
-## Structura
+## Tests
+
+```bash
+TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/shop_test npm test   # API: 23 tests
+cd web && npm test                                                                  # interface: 4 tests
+```
+
+- **Unit:** price and stock rules, status transitions.
+- **End to end on real PostgreSQL,** with the real migration: catalog and filters, validation, administrator rights,
+  cart, order (stock, price copy, nothing written on error), the idempotency key, simultaneous orders, statuses and
+  cancelling.
+- **In CI:** lint (ESLint + `tsc`), the tests above on a PostgreSQL started by GitHub Actions, the interface build, and a
+  Docker Compose test that starts everything, loads the catalog and places a real order.
+
+## Structure
 
 ```text
 src/
-  products/      catalog: entitate, DTO-uri validate, serviciu, controller
-  cart/          regulile de preț (funcție pură) și verificarea coșului
-  orders/        comenzi: tranzacția, idempotența, statusurile
-  common/        cheia de administrator, maparea erorilor în coduri HTTP
-  migrations/    schema bazei: tabele, constrângeri, indexuri
-  setup.ts       validare, prefix /api, Swagger (comun pentru aplicație și teste)
-test/            testele end-to-end
-web/             interfața React + TypeScript
+  products/      catalog: entity, validated DTOs, service, controller
+  cart/          price rules (a pure function) and the cart check
+  orders/        orders: transaction, idempotency, statuses
+  common/        administrator key, mapping errors to HTTP codes
+  migrations/    database schema: tables, constraints, indexes
+  setup.ts       validation, /api prefix, Swagger (shared by the application and tests)
+test/            end-to-end tests
+web/             the React + TypeScript interface
 ```
 
 ---
 
-**English summary:** A NestJS + TypeScript shop API on PostgreSQL with a React frontend. Orders are placed in a single
-transaction with row locks taken in a fixed order (no deadlocks); a concurrency test sends 6 simultaneous orders for
-the last 3 units and exactly 3 succeed. Idempotency keys prevent duplicate orders, stale client prices are rejected with
-409, status changes follow explicit rules and cancellations restore stock. Database-level CHECK constraints, a pg_trgm
-index for name search, strict validation and Swagger docs. 23 Jest tests (unit + e2e on real PostgreSQL), 4 Vitest
-tests, and a Docker Compose smoke test in CI.
-
-Autor: **Dicusară Marius** · Licență MIT
+Author: **Marius Dicusara** · MIT License
